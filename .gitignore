@@ -1,0 +1,11 @@
+*.Rdata
+*.RData
+*.rds
+*.RDS
+*.csv
+*.xlsx
+data/
+output/
+results/
+.Rhistory
+.Rproj.user/
