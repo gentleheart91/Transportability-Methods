@@ -117,7 +117,7 @@ Final_cohort <- Final_cohort %>%
     by = "id"
   )
 
-#Create different population dataset
+#Create different population dataset General without restriction to type 2 diabetes
 PopulationA <- Final_cohort %>% 
   filter(Population == "A")
 
@@ -141,20 +141,20 @@ Final_cohort2 <- Final_cohort %>%
   filter(!days_from_index < 30)
 
 #Create different population dataset
-PopulationAR <- Final_cohort2 %>% 
+PopulationARS <- Final_cohort2 %>% 
   filter(Population == "A")
 
-PopulationBR <- Final_cohort2 %>% 
+PopulationBRS <- Final_cohort2 %>% 
   filter(Population == "B")
 
-PopulationC2 <- Final_cohort2 %>% 
+PopulationC2S <- Final_cohort2 %>% 
   filter(Population == "C")
 
 
 #save data
-saveRDS(PopulationAR, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population AR/Final_cohort.rds")
-saveRDS(PopulationBR, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population BR/Final_cohort.rds")
-saveRDS(PopulationC2, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population C2/Final_cohort.rds")
+saveRDS(PopulationARS, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population AR/Final_cohort.rds")
+saveRDS(PopulationBRS, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population BR/Final_cohort.rds")
+saveRDS(PopulationC2S, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/1_Data/Population C2/Final_cohort.rds")
 
 #for T2D restricted population C population excluding events that occurred in less than 30 days as Population CR2
 Final_T2D_cohort <- read_rds("Z:/RPLATT/NKASIOBI/Transportability-Methods/Final_T2D_cohort2.rds")

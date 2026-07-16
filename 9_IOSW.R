@@ -388,12 +388,10 @@ cat("- Report weight summary statistics and diagnostics in the methods/results s
 
 #Examine the dirstibution of stabilize weights
 
-
-
 # Set the threshold
 extreme_threshold <- 30
 
-# Generate and save the plot with increased font and no minor gridlines
+# Generate plot
 p <- ggplot(cohort %>% filter(S == 1), aes(x = siosw)) +
   geom_histogram(bins = 50, fill = "#0073C2FF", color = "white") +
   geom_vline(xintercept = extreme_threshold, color = "red", linetype = "dashed", size = 1) +

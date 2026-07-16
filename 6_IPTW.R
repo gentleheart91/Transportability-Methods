@@ -58,6 +58,11 @@ cohort$trt_dummy <- ifelse(cohort$Treatment == "GLP1", 1,
                            ifelse(cohort$Treatment == "DPP4", 0, NA))
 stopifnot(all(!is.na(cohort$trt_dummy)))
 
+#### Create IPTW Model ####
+iptw_model <- reformulate(termlabels = all_covariates, response = "trt_dummy")
+iptw_fit <- glm(iptw_model, family = binomial(), data = cohort)
+
+
 # Save model
 write_xlsx(tidy(iptw_fit), path = file.path(path_results, "iptw_fit.xlsx"))
 saveRDS(iptw_fit, file = file.path(path_results, "iptw_model_fit.rds"))
@@ -1520,7 +1525,7 @@ for (var in Trunc_siptw_vars) {
 
 
 
-# Imbalance Variables afte truncation -------------------------------------
+# Imbalance Variables after truncation -------------------------------------
 
 
 # Define the truncated SIPTW column names
@@ -3498,18 +3503,8 @@ cat("✅ Histogram saved to:", outfile, "\n")
 weights_above_30 <- 
   sum(cohort$siptw > 30, na.rm = TRUE)
 
-
-
-#Love plot
-
-
-
 # Check balance between treatment groups 
 
-library(cobalt)
-library(dplyr)
-library(stringr)
-library(tibble)
 
 ## 1) Balance table 
 bal_tab_treat <- bal.tab(
@@ -3734,6 +3729,324 @@ print(smd_above_0.1)
 
 # for all pop -------------------------------------------------------------
 
+library(dplyr)
+library(ggplot2)
+library(WeightIt)
+library(cobalt)
+
+#------------------------------------------------------------
+# 1. Define datasets and output folders
+#------------------------------------------------------------
+
+populations <- list(
+  A = list(
+    data_file = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "1_Data/Primary analysis data/Population AN/Final_cohort.rds"
+    ),
+    results_path = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "3_Output/Result All/Population AN"
+    )
+  ),
+  
+  B = list(
+    data_file = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "1_Data/Primary analysis data/Population BN/Final_cohort.rds"
+    ),
+    results_path = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "3_Output/Result All/Population BN"
+    )
+  ),
+  
+  C = list(
+    data_file = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "1_Data/Primary analysis data/Population CN/Final_cohort.rds"
+    ),
+    results_path = paste0(
+      "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+      "3_Output/Result All/Population CN"
+    )
+  )
+)
+
+#------------------------------------------------------------
+# 2. Covariates for the propensity-score model
+#------------------------------------------------------------
+
+# Use the same covariates as in your original IPTW analysis.
+# SGLT2 is intentionally excluded from the common model.
+all_covariates <- c(
+  "Age_group2",
+  "Sex",
+  "Ethnicity_main",
+  "Deprivation_index",
+  "BMI2",
+  "smoking_status",
+  
+  "Calcium_channel_blockers",
+  "Metformin",
+  "Angiotensin_Receptor_Blockers",
+  "Diuretics",
+  "Thiazides_diuretics",
+  "antiplatelets",
+  "Beta_Blockers",
+  "sulfonylureas",
+  "ACE_inhibitors",
+  "Corticosteroids.oral",
+  "Loop_diuretics",
+  "NSAID_sans_aspirin",
+  "Thiazolidinediones",
+  "Aldosterone_antagonists",
+  "Meglitinides",
+  "Alpha_glucosidase_inhibitors",
+  "Insulin",
+  
+  "Dementia",
+  "Suicidal_ideations",
+  "Heart_failure",
+  "Coronary_Artery_Disease",
+  "Hypertension",
+  "Hypoglycemia",
+  "Cancer",
+  "Diabetes_retinopathy",
+  "Diabetic_neuropathy.v1",
+  "COPD",
+  "Atrial_fibrillation",
+  "Cerebrovascular_disease",
+  "Transient_ischemic_attack",
+  "Peripheral_arterial_diseases",
+  "Aortic_aneurysm_and_dissection",
+  "diabetic_nephropathy",
+  "Cirrhosis",
+  "Dialysis",
+  "Atherosclerosis",
+  "alcohol_disorder",
+  "Hyperlipidemia",
+  "Kidney_disease"
+)
+
+#------------------------------------------------------------
+# 3. Reusable figure theme
+#------------------------------------------------------------
+
+my_theme <- theme(
+  plot.title = element_text(
+    size = 16,
+    face = "bold",
+    hjust = 0.5
+  ),
+  axis.title = element_text(size = 14),
+  axis.text = element_text(size = 12),
+  strip.text = element_text(size = 12),
+  panel.grid.minor = element_blank(),
+  panel.grid.major = element_blank(),
+  legend.position = "bottom",
+  plot.background = element_rect(
+    fill = "white",
+    color = NA
+  ),
+  legend.background = element_rect(
+    fill = "white",
+    color = NA
+  ),
+  legend.key = element_rect(
+    fill = "white",
+    color = NA
+  )
+)
+
+#------------------------------------------------------------
+# 4. Loop through Populations A, B, and C
+#------------------------------------------------------------
+
+weightit_objects <- list()
+ps_plots <- list()
+
+for (pop_name in names(populations)) {
+  
+  cat(
+    "\n===== Processing Population",
+    pop_name,
+    "=====\n"
+  )
+  
+  data_file <- populations[[pop_name]]$data_file
+  results_path <- populations[[pop_name]]$results_path
+  
+  # Confirm that the input file exists
+  if (!file.exists(data_file)) {
+    warning("File not found: ", data_file)
+    next
+  }
+  
+  # Create output folder if necessary
+  dir.create(
+    results_path,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+  
+  # Load cohort
+  cohort <- readRDS(data_file)
+  
+  # Create or verify treatment indicator
+  cohort <- cohort %>%
+    mutate(
+      trt_dummy = case_when(
+        Treatment == "GLP1" ~ 1,
+        Treatment == "DPP4" ~ 0,
+        TRUE ~ NA_real_
+      )
+    )
+  
+  if (anyNA(cohort$trt_dummy)) {
+    stop(
+      "Population ", pop_name,
+      " contains missing or unexpected Treatment values."
+    )
+  }
+  
+  # Check that all model variables exist
+  required_variables <- c("trt_dummy", all_covariates)
+  
+  missing_variables <- setdiff(
+    required_variables,
+    names(cohort)
+  )
+  
+  if (length(missing_variables) > 0) {
+    stop(
+      "Missing variables in Population ",
+      pop_name,
+      ": ",
+      paste(missing_variables, collapse = ", ")
+    )
+  }
+  
+  # Use complete cases for the variables required by WeightIt
+  model_data <- cohort %>%
+    filter(
+      if_all(
+        all_of(required_variables),
+        ~ !is.na(.)
+      )
+    )
+  
+  cat(
+    "Original observations:", nrow(cohort), "\n",
+    "Observations used:", nrow(model_data), "\n"
+  )
+  
+  # IPTW model formula
+  iptw_model <- reformulate(
+    termlabels = all_covariates,
+    response = "trt_dummy"
+  )
+  
+  # Fit propensity-score model using WeightIt
+  weights_out <- WeightIt::weightit(
+    formula = iptw_model,
+    data = model_data,
+    method = "glm",
+    estimand = "ATE"
+  )
+  
+  # Relabel treatment groups for figure
+  weights_out$treat <- if_else(
+    weights_out$treat == 0,
+    "DPP4",
+    "GLP1"
+  )
+  
+  # Create propensity-score density plot
+  p <- cobalt::bal.plot(
+    weights_out,
+    var.name = "prop.score",
+    which = "both",
+    type = "density",
+    mirror = FALSE,
+    grid = FALSE,
+    position = "bottom",
+    sample.names = c(
+      "Unweighted",
+      "Weighted"
+    )
+  ) +
+    ggtitle(
+      paste0(
+        "Propensity Score Distribution\n",
+        "(Population ",
+        pop_name,
+        ")"
+      )
+    ) +
+    xlab("Propensity Score") +
+    ylab("Density") +
+    my_theme
+  
+  print(p)
+  
+  # Save PNG
+  ggsave(
+    filename = file.path(
+      results_path,
+      "propensity_score_balance_plot.png"
+    ),
+    plot = p,
+    width = 7,
+    height = 5,
+    units = "in",
+    dpi = 600,
+    bg = "white"
+  )
+  
+  # Save vector PDF
+  ggsave(
+    filename = file.path(
+      results_path,
+      "propensity_score_balance_plot.pdf"
+    ),
+    plot = p,
+    width = 7,
+    height = 5,
+    units = "in",
+    bg = "white"
+  )
+  
+  # Retain objects for later comparison
+  weightit_objects[[pop_name]] <- weights_out
+  ps_plots[[pop_name]] <- p
+  
+  cat(
+    "Saved plot for Population ",
+    pop_name,
+    " in:\n",
+    results_path,
+    "\n",
+    sep = ""
+  )
+}
+path_covariates <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/variable_groups2.rds"
+
+
+#### Load Cohort and Covariates ####
+cohort <- readRDS(file.path(path_data, "Final_cohort.rds"))
+var_groups <- readRDS(path_covariates)
+
+# Extract and modify covariate lists
+baseline_covariates <- var_groups$baseline_covariates
+medications <- var_groups$medications[!var_groups$medications %in% "SGLT2"]  # exclude SGLT2
+comorbidities <- var_groups$comorbidities
+all_covariates <- c(baseline_covariates, medications, comorbidities)
+
+#### Prepare Treatment Variable ####
+cohort$trt_dummy <- ifelse(cohort$Treatment == "GLP1", 1,
+                           ifelse(cohort$Treatment == "DPP4", 0, NA))
+stopifnot(all(!is.na(cohort$trt_dummy)))
 
 
 # Loop over populations

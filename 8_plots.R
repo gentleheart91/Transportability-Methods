@@ -6,22 +6,125 @@ library(tidyr)
 library(ggplot2)
 library(tidyverse)
 library(grid)
+library(readr)
+library(patchwork)
 
-# Define paths and population labels
-paths <- list(
-  "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Population A",
-  "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Population B",
-  "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Population C",
-  "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Population" ,  
-)
+# File paths
+file_A <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Result All/Population AR2 T2D/balance_treatment A.csv"
+file_B <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Result All/Population BR2 T2D/balance_treatment B.csv"
+file_C <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Result All/Population CR T2D/balance_treatment C.csv"
+
+# Read and combine
+balance_A <- read_csv(file_A) %>% mutate(Population = "Population A")
+balance_B <- read_csv(file_B) %>% mutate(Population = "Population B")
+balance_C <- read_csv(file_C) %>% mutate(Population = "Population C")
 
 
+clean_covariate_label <- function(x){
+  
+  # Age groups
+  x <- gsub("^Age_group_", "Age ", x)
+  
+  # Replace all remaining underscores and periods with spaces
+  x <- gsub("_", " ", x)
+  x <- gsub("\\.", " ", x)
+  
+  # Remove hyphens that are NOT between numbers
+  x <- gsub("(?<![0-9])-(?![0-9])", " ", x, perl = TRUE)
+  
+  # Remove multiple spaces
+  x <- gsub("\\s+", " ", x)
+  
+  # Sentence case
+  x <- stringr::str_to_sentence(trimws(x))
+  
+  # Restore abbreviations
+  x <- gsub("\\bAce\\b", "ACE", x)
+  x <- gsub("\\bCopd\\b", "COPD", x)
+  x <- gsub("\\bNsaid\\b", "NSAID", x)
+  x <- gsub("\\bSglt2\\b", "SGLT2", x)
+  
+  x
+}
+# Combine, filter, clean
+balance_all <- bind_rows(balance_A, balance_B, balance_C) %>%
+  filter(
+    !str_detect(Variable, "^Ethnicity"),
+    !str_detect(Variable, "^BMI"),
+    !str_detect(Variable, "^smoking_status"),
+    !str_detect(Variable, "^Deprivation_index")
+  ) %>%
+  mutate(
+    abs_smd = abs(`SMD (Unweighted)`),
+    Variable_clean = clean_covariate_label(Variable)
+  ) %>%
+  mutate(
+    Variable_clean = factor(
+      Variable_clean,
+      levels = sort(unique(Variable_clean))
+    )
+  )
+
+# Plot
+p <- ggplot(balance_all,
+            aes(x = Variable_clean,
+                y = abs_smd,
+                color = Population,
+                group = Population)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  geom_hline(yintercept = 0.10,
+             linetype = "dashed",
+             linewidth =0.7,
+             colour = "black") +
+  labs(
+    x = NULL,
+    y = "|SMD|",
+    color = NULL
+  ) +
+  theme_classic() +
+  theme(
+    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
+    axis.title = element_text(size = 14),
+    axis.text = element_text(size = 12),
+    axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    panel.grid.major.y = element_blank(),
+    legend.position = "bottom",
+    legend.title = element_text(size = 12, face = "bold"),
+    legend.text = element_text(size = 12),
+    plot.margin = margin(10, 50, 10, 10),
+    # White background
+    panel.background = element_rect(fill = "white", colour = "white"),
+    plot.background = element_rect(fill = "white", colour = "white"),
+    legend.background = element_rect(fill = "white"),
+    legend.key = element_rect(fill = "white")
+  )
+
+p
+
+# Save
+ggsave(
+  "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Result All/Figure2_SMD_Unweighted.png",
+  plot = p,
+  width = 12,
+  height = 7,
+  dpi = 600,
+  bg = "white"
+) 
 
 
+# Vector version 
+ggsave("Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Result All/Figure2_SMD_Unweighted.pdf",
+       plot = p,
+       width = 12,
+       height = 6)
 
+-------#Create Balance Plots
 
 # Set path to Population B output folder
-path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Reverse_Analysis"
+path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/3_Output/Population B"
 
 
 # Load the SMD summary Excel file from this folder
@@ -261,12 +364,12 @@ bal_tab <- bal.tab(
 )
 
 
-# Optional: Extract balance table and save
+# Extract balance table and save
 balance_df <- bal_tab$Balance
 balance_df$Variable <- rownames(balance_df)
 write.csv(balance_df, file = file.path(path_results, "smd_summary_cobalt.csv"), row.names = FALSE)
 
-# Optional: Rename variables for prettier plot labels
+#Rename variables for prettier plot labels
 loveplot_var_names <- gsub("_", " ", balance_df$Variable)
 loveplot_var_names <- setNames(loveplot_var_names, balance_df$Variable)
 
@@ -290,618 +393,16 @@ ggsave(filename = file.path(path_results, "love_plot_cobalt.png"),
 
 
 
-# Forest lot --------------------------------------------------------------
-
-library(dplyr)
-library(ggplot2)
-
-results <- tribble(
-  ~Population, ~Model, ~IRR, ~IRR_LCL, ~IRR_UCL,
-  "A", "SIPTW", 1.01, 0.98, 1.03,
-  "B", "SIPTW", 1.06, 1.0002, 1.12,
-  "A to B", "SIOSW + SIPTW", 1.03, 1.002, 1.07,
-  "A to B", "Log-linear NB", 1.06, 1.05, 1.08,
-  "A to B", "Super Learner", 1.06, 1.05, 1.07,
-  "A to B", "BART", 1.04, 1.01, 1.06,
-  "C", "SIPTW", 0.97, 0.92, 1.03,
-  "A to C", "SIOSW + SIPTW", 1.07, 1.03, 1.12,
-  "A to C", "Log-linear NB", 1.06, 1.05, 1.07,
-  "A to C", "Super Learner", 1.06, 1.05, 1.07,
-  "A to C", "BART", 1.04, 1.02, 1.05,
-  "B to C", "SIOSW + SIPTW", 1.07, 1.01, 1.15,
-  "B to C", "Log-linear NB", 1.07, 1.05, 1.09,
-  "B to C", "Super Learner", 1.07, 1.04, 1.09,
-  "B to C", "BART", 1.02, 0.98, 1.05
-)
-
-# keep your exact order
-pop_levels   <- c("A", "B", "A to B", "C", "A to C", "B to C")
-model_levels <- c("SIPTW", "SIOSW + SIPTW", "Log-linear NB", "Super Learner", "BART")
-
-results <- results %>%
-  mutate(
-    Population = factor(Population, levels = pop_levels),
-    Model      = factor(Model, levels = model_levels)
-  )
-
-results <- results %>%
-  mutate(
-    Population = factor(Population, levels = pop_levels),
-    Model      = factor(Model, levels = model_levels)
-  )
-
-# ---- 2) Background shading rows (for A→B, A→C, B→C) -----------------------
-# very light, color-blind-friendly tints
-shade_cols <- c(
-  "A to B" = "#EAF4D3",  # light tint of Okabe–Ito yellow/green
-  "A to C" = "#E7F0FA",  # light tint of sky blue
-  "B to C" = "#F6EAFE"   # light tint of red-purple
-)
-
-bg <- tibble(Scenario = c("A to B", "A to C", "B to C")) %>%
-  mutate(
-    y       = match(Scenario, pop_levels),
-    ymin    = y - 0.5,
-    ymax    = y + 0.5,
-    fillcol = shade_cols[Scenario]
-  )
-
-# ---- 3) Okabe–Ito palette for models --------------------------------------
-okabe_ito <- c(
-  "SIPTW"           = "#0072B2", # blue
-  "SIOSW + SIPTW"   = "#E69F00", # orange
-  "Log-linear NB"   = "#009E73", # bluish green
-  "Super Learner"   = "#56B4E9", # sky blue
-  "BART"            = "#D55E00"  # vermillion
-)
-
-# ---- 4) Forest plot (IRR only) --------------------------------------------
-library(dplyr)
-library(ggplot2)
-
-# same dodge you use for points/CI bars
-pd <- position_dodge(width = 0.6)
-offset_map <- c("SIPTW" = +0.28, "SIOSW + SIPTW" = +0.14, "Log-linear NB" = 0,
-                "Super Learner" = -0.14, "BART" = -0.28)
-# 1) Build the label text
-lab_df <- results %>%
-  mutate(
-    label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL)
-  )
-
-
-# 2) Pick a fixed x-position for the label column (a bit to the right of max UCL)
-rng   <- range(c(results$IRR_LCL, results$IRR_UCL), na.rm = TRUE)
-x_col <- max(results$IRR_UCL, na.rm = TRUE) + 0.06 * diff(rng)  # tweak 0.06 if you need more space
-
-# 3) Plot
-IRRs <- ggplot(results, aes(x = IRR, y = Population, color = Model)) +
-  # background shading for transported rows
-  geom_rect(data = bg,
-            aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-            inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-  # CI bars + points
-  geom_errorbarh(aes(xmin = IRR_LCL, xmax = IRR_UCL),
-                 position = pd, height = 0.22) +
-  geom_point(position = pd, size = 3) +
-  # vertical null line
-  geom_vline(xintercept = 1, linetype = "dashed") +
-  # 4) Label column (aligned in a straight vertical line)
-  geom_text(data = lab_df,
-            aes(x = x_col, y = Population, label = label, color = "black"),
-            position = pd, hjust = 0, size = 3.6) +
-  # make sure there’s room for the labels
-  expand_limits(x = x_col) +
-  coord_cartesian(clip = "off") +
-  labs(
-    title = "Incidence Rate Ratios (IRR) by Population and Model",
-    x = "IRR (95% CI)", y = "Population", color = "Model"
-  ) +
-  scale_color_manual(values = okabe_ito) +
-  scale_y_discrete(drop = FALSE, limits = pop_levels) +
-  theme_minimal(base_size = 14) +
-  theme(
-    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
-    axis.title = element_text(size = 14),
-    axis.text  = element_text(size = 12),
-    panel.grid.minor = element_blank(),
-    panel.grid.major.x = element_blank(),
-    panel.grid.major.y = element_line(color = "gray80"),
-    legend.position = "bottom",
-    plot.margin = margin(10, 30, 10, 10)  # extra right margin so labels don't clip
-  )
-
-
-
-
-
-
-
-
-library(dplyr)
-library(ggplot2)
-
-# --- enforce orders ---
-pop_levels   <- c("A", "B", "A to B", "C", "A to C", "B to C")
-model_levels <- c("SIPTW", "SIOSW + SIPTW", "Log-linear NB", "Super Learner", "BART")
-
-results <- results %>%
-  mutate(
-    Population = factor(Population, levels = pop_levels),
-    Model      = factor(Model,      levels = model_levels)
-  )
-
-# --- shading for transported rows (unchanged) ---
-shade_cols <- c("A to B"="#EAF4D3","A to C"="#E7F0FA","B to C"="#F6EAFE")
-bg <- data.frame(Scenario = c("A to B","A to C","B to C")) %>%
-  mutate(
-    y    = as.numeric(factor(Scenario, levels = levels(results$Population))),
-    ymin = y - 0.5, ymax = y + 0.5, fillcol = unname(shade_cols[Scenario])
-  )
-
-# --- colors for models (Okabe–Ito) ---
-okabe_ito <- c(
-  "SIPTW"="#0072B2","SIOSW + SIPTW"="#E69F00","Log-linear NB"="#009E73",
-  "Super Learner"="#56B4E9","BART"="#D55E00"
-)
-
-# --- labels (black), and a fixed label column to the right ---
-lab_df <- results %>% mutate(label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL))
-rng   <- range(c(results$IRR_LCL, results$IRR_UCL), na.rm = TRUE)
-x_col <- max(results$IRR_UCL, na.rm = TRUE) + 0.06 * diff(rng)
-
-# >>> KEY: use dodge2(reverse=TRUE) so first factor level (SIPTW) is TOP <<<
-pd <- position_dodge2(width = 0.6, reverse = TRUE)
-
-ggplot(results, aes(x = IRR, y = Population, color = Model)) +
-  # background bands
-  geom_rect(data = bg,
-            aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-            inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-  # CIs + points (respecting order)
-  geom_errorbarh(aes(xmin = IRR_LCL, xmax = IRR_UCL), position = pd, height = 0.22) +
-  geom_point(position = pd, size = 3) +
-  geom_vline(xintercept = 1, linetype = "dashed") +
-  # aligned black labels; grouped and dodged by Model so they line up with bars
-  geom_text(data = lab_df,
-            aes(x = x_col, y = Population, label = label, group = Model),
-            position = pd, hjust = 0, size = 3.6, color = "black") +
-  expand_limits(x = x_col) +
-  coord_cartesian(clip = "off") +
-  labs(
-    title = "Incidence Rate Ratios (IRR) by Population and Model",
-    x = "IRR (95% CI)", y = "Population", color = "Model"
-  ) +
-  scale_color_manual(values = okabe_ito, limits = model_levels, drop = FALSE) +
-  scale_y_discrete(drop = FALSE, limits = pop_levels) +
-  theme_minimal(base_size = 14) +
-  theme(
-    plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
-    axis.title = element_text(size = 14),
-    axis.text  = element_text(size = 12),
-    panel.grid.minor = element_blank(),
-    panel.grid.major.x = element_blank(),
-    panel.grid.major.y = element_line(color = "gray80"),
-    legend.position = "bottom",
-    legend.title = element_text(size = 12, face = "bold"),
-    legend.text  = element_text(size = 12),
-    plot.margin = margin(10, 50, 10, 10)
-  )
-
-
-
-
-
-# Sensitivity analysis ----------------------------------------------------
-
-path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
- 
- results_sens <- tribble(
-   ~Population, ~Model, ~IRR, ~IRR_LCL, ~IRR_UCL,
-   "A", "SIPTW", 0.95, 0.89, 1.01,
-   "B", "SIPTW", 1.05, 1.00, 1.11,
-   "A to B", "SIOSW + SIPTW", 1.03, 1.00, 1.07,
-   "A to B", "Log-linear NB", 1.06, 1.05, 1.08,
-   "A to B", "Super Learner", 1.06, 1.05, 1.07,
-   "A to B", "BART", 1.05, 1.01, 1.07,
-   "C", "SIPTW", 0.96, 0.91, 1.02,
-   "A to C", "SIOSW + SIPTW", 1.07, 1.03, 1.11,
-   "A to C", "Log-linear NB", 1.06, 1.05, 1.08,
-   "A to C", "Super Learner", 1.06, 1.05, 1.08,
-   "A to C", "BART", 1.05, 1.01, 1.07,
-   "B to C", "SIOSW + SIPTW", 1.07, 1.01, 1.13,
-   "B to C", "Log-linear NB", 1.07, 1.04, 1.09,
-   "B to C", "Super Learner", 1.07, 1.04, 1.09,
-   "B to C", "BART", 1.02, 0.98, 1.06
- )
- # --- enforce orders ---
- pop_levels   <- c("B to C", "A to C", "C", "A to B", "B", "A")
- model_levels <- c("BART", "Super Learner",  "Log-linear NB", "SIOSW + SIPTW","SIPTW")
- results_sens <- results_sens %>%
-   mutate(
-     Population = factor(Population, levels = pop_levels),
-     Model      = factor(Model,      levels = model_levels)
-   )
- # --- shading for transported rows (unchanged) ---
- shade_cols <- c(
-   "A to B" = "#EAF4D3",  # light tint of Okabe–Ito yellow/green
-   "A to C" = "#E7F0FA",  # light tint of sky blue
-   "B to C" = "#F6EAFE"   # light tint of red-purple
- )
- bg <- data.frame(Scenario = c("A to B","A to C","B to C")) %>%
-   mutate(
-     y    = as.numeric(factor(Scenario, levels = levels(results_sens$Population))),
-     ymin = y - 0.5, ymax = y + 0.5, fillcol = unname(shade_cols[Scenario])
-   )
- # --- colors for models (Okabe–Ito) ---
- okabe_ito <- c(
-   "SIPTW"="#0072B2","SIOSW + SIPTW"="#E69F00","Log-linear NB"="#009E73",
-   "Super Learner"="#56B4E9","BART"="#D55E00"  # vermillion
- )
- # same dodge you use for points/CI bars
- pd <- position_dodge(width = 0.6)
- offset_map <- c("SIPTW" = +0.28, "SIOSW + SIPTW" = +0.14, "Log-linear NB" = 0,
-                 "Super Learner" = -0.14, "BART" = -0.28)
- 
- # 1) Build the label text
- lab_df <- results %>%
-   mutate(
-     label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL)
-   )
- 
- # --- labels (black), and a fixed label column to the right ---
- lab_df <- results_sens %>% mutate(label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL))
- rng   <- range(c(results_sens$IRR_LCL, results_sens$IRR_UCL), na.rm = TRUE)
- x_col <- max(results_sens$IRR_UCL, na.rm = TRUE) + 0.06 * diff(rng)
-
- 
-  IRR_all <- ggplot(results_sens, aes(x = IRR, y = Population, color = Model)) +
-   # background bands
-   geom_rect(data = bg,
-             aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-             inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-   # CIs + points (respecting order)
-   geom_errorbarh(aes(xmin = IRR_LCL, xmax = IRR_UCL, group = Model), position = pd, height = 0.22) +
-   geom_point(aes(group = Model), position = pd, size = 3) +
-   geom_vline(xintercept = 1, linetype = "dashed") +
-   # aligned black labels; grouped and dodged by Model so they line up with bars
-   geom_text(data = lab_df,
-             aes(x = x_col, y = Population, label = label, group = Model),
-             position = pd, hjust = 0, size = 3.6, color = "black") +
-   expand_limits(x = x_col) +
-   coord_cartesian(clip = "off") +
-   labs(
-     title = element_blank(),
-     x = "IRR (95% CI)", y = "Population", color = "Model"
-   ) +
-   scale_color_manual(values = okabe_ito, limits = model_levels, drop = FALSE) +
-   scale_y_discrete(drop = FALSE, limits = pop_levels) +
-   theme_minimal(base_size = 14) +
-   theme(
-     plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
-     axis.title = element_text(size = 14),
-     axis.text  = element_text(size = 12),
-     panel.grid.minor = element_blank(),
-     panel.grid.major.x = element_blank(),
-     panel.grid.major.y = element_line(color = "gray80"),
-     legend.position = "bottom",
-     legend.title = element_text(size = 12, face = "bold"),
-     legend.text  = element_text(size = 12),
-     plot.margin = margin(10, 50, 10, 10)
-   )
- IRR_all
  
  
- # Save plot
- ggsave(filename = file.path(path_results, "Main_sensitivity.png"),
-        plot = IRR_all, width = 10, height = 12, units = "in", bg = "white")
- 
 
-# Restricted population ---------------------------------------------------
-
-#Main analysis 
-
- 
- results_res <- tribble(
-   ~Population, ~Model, ~IRR, ~IRR_LCL, ~IRR_UCL,
-   "A", "SIPTW", 1.01, 0.98, 1.03,
-   "B", "SIPTW", 1.06, 1.0002, 1.12,
-   "A to B", "SIOSW + SIPTW", 1.03, 1.002, 1.07,
-   "A to B", "Log-linear NB", 1.06, 1.05, 1.08,
-   "A to B", "Super Learner", 1.06, 1.05, 1.07,
-   "A to B", "BART", 1.04, 1.01, 1.06,
-   "C", "SIPTW", 0.96, 0.90, 1.02,
-   "A to C", "SIOSW + SIPTW", 1.07, 1.03, 1.11,
-   "A to C", "Log-linear NB", 1.06, 1.05, 1.07,
-   "A to C", "Super Learner", 1.06, 1.05, 1.07,
-   "A to C", "BART", 1.04, 1.02, 1.06,
-   "B to C", "SIOSW + SIPTW", 1.07, 1.01, 1.13,
-   "B to C", "Log-linear NB", 1.07, 1.05, 1.09,
-   "B to C", "Super Learner", 1.07, 1.04, 1.09,
-   "B to C", "BART", 1.02, 0.98, 1.05
- )
- # --- enforce orders ---
- pop_levels   <- c("B to C", "A to C", "C", "A to B", "B", "A")
- model_levels <- c("BART", "Super Learner",  "Log-linear NB", "SIOSW + SIPTW","SIPTW")
- results_res <-  results_res %>%
-   mutate(
-     Population = factor(Population, levels = pop_levels),
-     Model      = factor(Model,      levels = model_levels)
-   )
- # --- shading for transported rows (unchanged) ---
- shade_cols <- c(
-   "A to B" = "#EAF4D3",  # light tint of Okabe–Ito yellow/green
-   "A to C" = "#E7F0FA",  # light tint of sky blue
-   "B to C" = "#F6EAFE"   # light tint of red-purple
- )
- bg <- data.frame(Scenario = c("A to B","A to C","B to C")) %>%
-   mutate(
-     y    = as.numeric(factor(Scenario, levels = levels( results_res$Population))),
-     ymin = y - 0.5, ymax = y + 0.5, fillcol = unname(shade_cols[Scenario])
-   )
- # --- colors for models (Okabe–Ito) ---
- okabe_ito <- c(
-   "SIPTW"="#0072B2","SIOSW + SIPTW"="#E69F00","Log-linear NB"="#009E73",
-   "Super Learner"="#56B4E9","BART"="#D55E00"  # vermillion
- )
- # same dodge you use for points/CI bars
- pd <- position_dodge(width = 0.6)
- offset_map <- c("SIPTW" = +0.28, "SIOSW + SIPTW" = +0.14, "Log-linear NB" = 0,
-                 "Super Learner" = -0.14, "BART" = -0.28)
- 
-
- 
- # --- labels (black), and a fixed label column to the right ---
- lab_df <-  results_res %>% mutate(label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL))
- rng   <- range(c(results_sens$IRR_LCL, results_sens$IRR_UCL), na.rm = TRUE)
- x_col <- max(results_sens$IRR_UCL, na.rm = TRUE) + 0.06 * diff(rng)
- 
- 
- IRR_all <- ggplot( results_res, aes(x = IRR, y = Population, color = Model)) +
-   # background bands
-   geom_rect(data = bg,
-             aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-             inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-   # CIs + points (respecting order)
-   geom_errorbarh(aes(xmin = IRR_LCL, xmax = IRR_UCL, group = Model), position = pd, height = 0.22) +
-   geom_point(aes(group = Model), position = pd, size = 3) +
-   geom_vline(xintercept = 1, linetype = "dashed") +
-   # aligned black labels; grouped and dodged by Model so they line up with bars
-   geom_text(data = lab_df,
-             aes(x = x_col, y = Population, label = label, group = Model),
-             position = pd, hjust = 0, size = 3.6, color = "black") +
-   expand_limits(x = x_col) +
-   coord_cartesian(clip = "off") +
-   labs(
-     title = element_blank(),
-     x = "IRR (95% CI)", y = "Population", color = "Model"
-   ) +
-   scale_color_manual(values = okabe_ito, limits = model_levels, drop = FALSE) +
-   scale_y_discrete(drop = FALSE, limits = pop_levels) +
-   theme_minimal(base_size = 14) +
-   theme(
-     plot.title = element_text(size = 16, face = "bold", hjust = 0.5),
-     axis.title = element_text(size = 14),
-     axis.text  = element_text(size = 12),
-     panel.grid.minor = element_blank(),
-     panel.grid.major.x = element_blank(),
-     panel.grid.major.y = element_line(color = "gray80"),
-     legend.position = "bottom",
-     legend.title = element_text(size = 12, face = "bold"),
-     legend.text  = element_text(size = 12),
-     plot.margin = margin(10, 50, 10, 10)
-   )
- IRR_all
-
- 
- # Save plot
- ggsave(filename = file.path(path_results, "Main_restricted.png"),
-        plot = IRR_all, width = 10, height = 12, units = "in", bg = "white")
- 
- 
- #Restricted population(sensitivity Analysis)
- 
- results_sens <- tribble(
-   ~Population, ~Model, ~IRR, ~IRR_LCL, ~IRR_UCL,
-   "A", "SIPTW", 1.02, 1.00, 1.05,
-   "B", "SIPTW", 1.02, 0.96, 1.08,
-   "A to B", "SIOSW + SIPTW", 1.05, 1.02, 1.08,
-   "A to B", "Log-linear NB", 1.06, 1.04, 1.07,
-   "A to B", "Super Learner", 1.06, 1.04, 1.07,
-   "A to B", "BART", 1.05, 1.01, 1.07,
-   "C", "SIPTW", 0.95, 0.89, 1.01,
-   "A to C", "SIOSW + SIPTW", 1.09, 1.05, 1.13,
-   "A to C", "Log-linear NB", 1.06, 1.04, 1.07,
-   "A to C", "Super Learner", 1.06, 1.05, 1.07,
-   "A to C", "BART", 1.04, 1.01, 1.06,
-   "B to C", "SIOSW + SIPTW", 1.04, 0.98, 1.10,
-   "B to C", "Log-linear NB", 1.06, 1.04, 1.08,
-   "B to C", "Super Learner", 1.06, 1.04, 1.09,
-   "B to C", "BART", 1.00, 0.97, 1.03
- )
- # --- enforce orders ---
- pop_levels   <- c("B to C", "A to C", "C", "A to B", "B", "A")
- model_levels <- c("BART", "Super Learner",  "Log-linear NB", "SIOSW + SIPTW","SIPTW")
- results_sens <- results_sens %>%
-   mutate(
-     Population = factor(Population, levels = pop_levels),
-     Model      = factor(Model,      levels = model_levels)
-   )
- # --- shading for transported rows (unchanged) ---
- shade_cols <- c(
-   "A to B" = "#EAF4D3",  # light tint of Okabe–Ito yellow/green
-   "A to C" = "#E7F0FA",  # light tint of sky blue
-   "B to C" = "#F6EAFE"   # light tint of red-purple
- )
- bg <- data.frame(Scenario = c("A to B","A to C","B to C")) %>%
-   mutate(
-     y    = as.numeric(factor(Scenario, levels = levels(results_sens$Population))),
-     ymin = y - 0.5, ymax = y + 0.5, fillcol = unname(shade_cols[Scenario])
-   )
- # --- colors for models (Okabe–Ito) ---
- okabe_ito <- c(
-   "SIPTW"="#0072B2","SIOSW + SIPTW"="#E69F00","Log-linear NB"="#009E73",
-   "Super Learner"="#56B4E9","BART"="#D55E00"  # vermillion
- )
- # same dodge you use for points/CI bars
- pd <- position_dodge(width = 0.6)
- offset_map <- c("SIPTW" = +0.28, "SIOSW + SIPTW" = +0.14, "Log-linear NB" = 0,
-                 "Super Learner" = -0.14, "BART" = -0.28)
- 
- # 1) Build the label text
- lab_df <-  results_sens %>%
-   mutate(
-     label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL)
-   )
- 
- # --- labels (black), and a fixed label column to the right ---
- lab_df <- results_sens %>% mutate(label = sprintf("%.2f (%.2f, %.2f)", IRR, IRR_LCL, IRR_UCL))
- rng   <- range(c(results_sens$IRR_LCL, results_sens$IRR_UCL), na.rm = TRUE)
- x_col <- max(results_sens$IRR_UCL, na.rm = TRUE) + 0.06 * diff(rng)
- 
- 
- IRR_all <- ggplot(results_sens, aes(x = IRR, y = Population, color = Model)) +
-   # background bands
-   geom_rect(data = bg,
-             aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-             inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-   # CIs + points (respecting order)
-   geom_errorbarh(aes(xmin = IRR_LCL, xmax = IRR_UCL, group = Model), position = pd, height = 0.22) +
-   geom_point(aes(group = Model), position = pd, size = 3) +
-   geom_vline(xintercept = 1, linetype = "dashed") +
-   # aligned black labels; grouped and dodged by Model so they line up with bars
-   geom_text(data = lab_df,
-             aes(x = x_col, y = Population, label = label, group = Model),
-             position = pd, hjust = 0, size = 3.6, color = "black") +
-   expand_limits(x = x_col) +
-   coord_cartesian(clip = "off") +
-   labs(
-     title = element_blank(),
-     x = "IRR (95% CI)", y = "Population", color = "Model"
-   ) +
-   scale_color_manual(values = okabe_ito, limits = model_levels, drop = FALSE) +
-   scale_y_discrete(drop = FALSE, limits = pop_levels) +
-   theme_minimal(base_size = 14) +
-   theme(
-     plot.title = element_text(size = 24, face = "bold", hjust = 0.5),
-     axis.title = element_text(size = 20),
-     axis.text  = element_text(size = 18),
-     panel.grid.minor = element_blank(),
-     panel.grid.major.x = element_blank(),
-     panel.grid.major.y = element_line(color = "gray80"),
-     legend.position = "bottom",
-     legend.title = element_text(size = 12, face = "bold"),
-     legend.text  = element_text(size = 12),
-     plot.margin = margin(10, 50, 10, 10)
-   )
- IRR_all
- 
- results_sens <- tribble(
-   ~Population, ~Model, ~IRD, ~IRD_LCL, ~IRD_UCL,
-   "A", "SIPTW", 1.12, -0.24, 2.49,
-   "B", "SIPTW", 1.02, -2.24, 4.36,
-   "A to B", "SIOSW + SIPTW", 2.53, 0.82, 3.97,
-   "A to B", "Log-linear NB", 3.90, 2.89, 4.97,
-   "A to B", "Super Learner", 3.33, 2.42, 4.31,
-   "A to B", "BART", 3.55, 0.62, 5.09,
-   "C", "SIPTW", -2.20, -5.13, 0.49,
-   "A to C", "SIOSW + SIPTW", 4.44, 2.71, 6.90,
-   "A to C", "Log-linear NB", 3.67, 2.77, 4.68,
-   "A to C", "Super Learner", 3.40, 2.89, 4.10,
-   "A to C", "BART", 3.29, 1.07, 4.44,
-   "B to C", "SIOSW + SIPTW", 1.96, -1.12, 5.68,
-   "B to C", "Log-linear NB", 3.73, 2.17, 5.33,
-   "B to C", "Super Learner", 3.44, 2.11, 4.98,
-   "B to C", "BART", 0.22, -1.76, 2.20
- )
- # --- enforce orders ---
- pop_levels   <- c("B to C", "A to C", "C", "A to B", "B", "A")
- model_levels <- c("BART", "Super Learner",  "Log-linear NB", "SIOSW + SIPTW","SIPTW")
- results_sens <- results_sens %>%
-   mutate(
-     Population = factor(Population, levels = pop_levels),
-     Model      = factor(Model,      levels = model_levels)
-   )
- # --- shading for transported rows (unchanged) ---
- shade_cols <- c(
-   "A to B" = "#EAF4D3",  # light tint of Okabe–Ito yellow/green
-   "A to C" = "#E7F0FA",  # light tint of sky blue
-   "B to C" = "#F6EAFE"   # light tint of red-purple
- )
- bg <- data.frame(Scenario = c("A to B","A to C","B to C")) %>%
-   mutate(
-     y    = as.numeric(factor(Scenario, levels = levels(results_sens$Population))),
-     ymin = y - 0.5, ymax = y + 0.5, fillcol = unname(shade_cols[Scenario])
-   )
- # --- colors for models (Okabe–Ito) ---
- okabe_ito <- c(
-   "SIPTW"="#0072B2","SIOSW + SIPTW"="#E69F00","Log-linear NB"="#009E73",
-   "Super Learner"="#56B4E9","BART"="#D55E00"  # vermillion
- )
- # same dodge you use for points/CI bars
- pd <- position_dodge(width = 0.6)
- offset_map <- c("SIPTW" = +0.28, "SIOSW + SIPTW" = +0.14, "Log-linear NB" = 0,
-                 "Super Learner" = -0.14, "BART" = -0.28)
- 
- # 1) Build the label text
- lab_df <-  results_sens %>%
-   mutate(
-     label = sprintf("%.2f (%.2f, %.2f)", IRD, IRD_LCL, IRD_UCL)
-   )
- 
- # --- labels (black), and a fixed label column to the right ---
- lab_df <- results_sens %>% mutate(label = sprintf("%.2f (%.2f, %.2f)", IRD, IRD_LCL, IRD_UCL))
- rng   <- range(c(results_sens$IRD_LCL, results_sens$IRD_UCL), na.rm = TRUE)
- x_col <- max(results_sens$IRD_UCL, na.rm = TRUE) + 0.06 * diff(rng)
- 
- 
- IRD_all <- ggplot(results_sens, aes(x = IRD, y = Population, color = Model)) +
-   # background bands
-   geom_rect(data = bg,
-             aes(xmin = -Inf, xmax = Inf, ymin = ymin, ymax = ymax),
-             inherit.aes = FALSE, fill = bg$fillcol, color = NA) +
-   # CIs + points (respecting order)
-   geom_errorbarh(aes(xmin = IRD_LCL, xmax = IRD_UCL, group = Model), position = pd, height = 0.22) +
-   geom_point(aes(group = Model), position = pd, size = 3) +
-   geom_vline(xintercept = 0, linetype = "dashed") +
-   # aligned black labels; grouped and dodged by Model so they line up with bars
-   geom_text(data = lab_df,
-             aes(x = x_col, y = Population, label = label, group = Model),
-             position = pd, hjust = 0, size = 3.6, color = "black") +
-   expand_limits(x = x_col) +
-   coord_cartesian(clip = "off") +
-   labs(
-     title = element_blank(),
-     x = "IRD (95% CI)", y = "Population", color = "Model"
-   ) +
-   scale_color_manual(values = okabe_ito, limits = model_levels, drop = FALSE) +
-   scale_y_discrete(drop = FALSE, limits = pop_levels) +
-   theme_minimal(base_size = 14) +
-   theme(
-     plot.title = element_text(size = 24, face = "bold", hjust = 0.5),
-     axis.title = element_text(size = 20),
-     axis.text  = element_text(size = 18),
-     panel.grid.minor = element_blank(),
-     panel.grid.major.x = element_blank(),
-     panel.grid.major.y = element_line(color = "gray80"),
-     legend.position = "bottom",
-     legend.title = element_text(size = 12, face = "bold"),
-     legend.text  = element_text(size = 12),
-     plot.margin = margin(10, 50, 10, 10)
-   )
- IRD_all
- 
- class(IRR_all)
- class(IRD_all)
- 
- 
- 
+# Forest plots ------------------------------------------------------------
  
  
 #IRR, IRD forest plot for main analysis
  
  # -------------------------
- # 1) Input tables
+ #Input tables
  # -------------------------
  results_irr <- tribble(
    ~Population, ~Model, ~IRR, ~IRR_LCL, ~IRR_UCL,
@@ -1282,7 +783,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 2) Orders + colors
+ #  Orders + colors
  # -------------------------
  pop_levels   <- c("B to C", "A to C", "C", "A to B", "B", "A")
  model_levels <- c("BART", "Super Learner", "Log-linear NB", "SIOSW + SIPTW", "SIPTW")
@@ -1296,7 +797,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 3) Background shading (replicated for facets)
+ #  Background shading (replicated for facets)
  # -------------------------
  shade_cols <- c(
    "A to B" = "#EAF4D3",
@@ -1318,7 +819,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 4) Long format for faceting
+ #  Long format for faceting
  # -------------------------
  results_long <- bind_rows(
    results_irr %>% transmute(Population, Model, Measure = "IRR", est = IRR, lcl = IRR_LCL, ucl = IRR_UCL),
@@ -1331,7 +832,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 5) Labels + per-facet x_col (increase IRR padding to avoid clipping)
+ # Labels + per-facet x_col (increase IRR padding to avoid clipping)
  # -------------------------
  lab_df <- results_long %>%
    group_by(Measure) %>%
@@ -1344,7 +845,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    ungroup()
  
  # -------------------------
- # 6) Facet-specific null lines
+ #  Facet-specific null lines
  # -------------------------
  vline_df <- tibble(
    Measure = factor(c("IRR","IRD"), levels = c("IRR","IRD")),
@@ -1354,7 +855,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  pd <- position_dodge(width = 0.6)
  
  # -------------------------
- # 7) Plot
+ #  Plot
  # -------------------------
  facet_plot <- ggplot(lab_df, aes(x = est, y = Population, color = Model)) +
    geom_rect(
@@ -1391,7 +892,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 8) TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
+ #  TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
  # -------------------------
  g <- ggplotGrob(facet_plot)
  g$layout$clip[g$layout$name == "panel"] <- "off"
@@ -1464,7 +965,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 3) Background shading (replicated for facets)
+ #  Background shading (replicated for facets)
  # -------------------------
  shade_cols <- c(
    "B to A" = "#EAF4D3",
@@ -1486,7 +987,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 4) Long format for faceting
+ #  Long format for faceting
  # -------------------------
  results_long <- bind_rows(
    results_irr %>% transmute(Population, Model, Measure = "IRR", est = IRR, lcl = IRR_LCL, ucl = IRR_UCL),
@@ -1499,7 +1000,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 5) Labels + per-facet x_col (increase IRR padding to avoid clipping)
+ #  Labels + per-facet x_col (increase IRR padding to avoid clipping)
  # -------------------------
  lab_df <- results_long %>%
    group_by(Measure) %>%
@@ -1512,7 +1013,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    ungroup()
  
  # -------------------------
- # 6) Facet-specific null lines
+ # Facet-specific null lines
  # -------------------------
  vline_df <- tibble(
    Measure = factor(c("IRR","IRD"), levels = c("IRR","IRD")),
@@ -1522,7 +1023,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  pd <- position_dodge(width = 0.6)
  
  # -------------------------
- # 7) Plot
+ #  Plot
  # -------------------------
  facet_plot <- ggplot(lab_df, aes(x = est, y = Population, color = Model)) +
    geom_rect(
@@ -1559,7 +1060,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 8) TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
+ #  TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
  # -------------------------
  g <- ggplotGrob(facet_plot)
  g$layout$clip[g$layout$name == "panel"] <- "off"
@@ -1620,7 +1121,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 2) Orders + colors
+ #  Orders + colors
  # -------------------------
  pop_levels   <- c("C to B", "C to A", "C", "B to A", "B", "A")
  model_levels <- c("BART", "Super Learner", "Log-linear NB", "SIOSW + SIPTW", "SIPTW")
@@ -1634,7 +1135,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 3) Background shading (replicated for facets)
+ #  Background shading (replicated for facets)
  # -------------------------
  shade_cols <- c(
    "B to A" = "#EAF4D3",
@@ -1656,7 +1157,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  )
  
  # -------------------------
- # 4) Long format for faceting
+ #  Long format for faceting
  # -------------------------
  results_long <- bind_rows(
    results_irr %>% transmute(Population, Model, Measure = "IRR", est = IRR, lcl = IRR_LCL, ucl = IRR_UCL),
@@ -1669,7 +1170,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 5) Labels + per-facet x_col (increase IRR padding to avoid clipping)
+ # Labels + per-facet x_col (increase IRR padding to avoid clipping)
  # -------------------------
  lab_df <- results_long %>%
    group_by(Measure) %>%
@@ -1682,7 +1183,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    ungroup()
  
  # -------------------------
- # 6) Facet-specific null lines
+ # Facet-specific null lines
  # -------------------------
  vline_df <- tibble(
    Measure = factor(c("IRR","IRD"), levels = c("IRR","IRD")),
@@ -1692,7 +1193,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
  pd <- position_dodge(width = 0.6)
  
  # -------------------------
- # 7) Plot
+ # Plot
  # -------------------------
  facet_plot <- ggplot(lab_df, aes(x = est, y = Population, color = Model)) +
    geom_rect(
@@ -1729,7 +1230,7 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    )
  
  # -------------------------
- # 8) TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
+ # TURN OFF FACET PANEL CLIPPING (this is what stops text being cut)
  # -------------------------
  g <- ggplotGrob(facet_plot)
  g$layout$clip[g$layout$name == "panel"] <- "off"
@@ -1746,4 +1247,191 @@ path_results <- "Z:/RPLATT/NKASIOBI/Transportability-Methods/4_Figures"
    dpi      = 300,
    bg       = "white"
  )
+ 
+
+# Propensity score distribution plots -------------------------------------
+ 
+
+ populations <- list(
+   A = list(
+     data_file = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "1_Data/Primary analysis data/Population AN/Final_cohort.rds"
+     ),
+     results_path = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "3_Output/Result All/Population AN"
+     )
+   ),
+   
+   B = list(
+     data_file = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "1_Data/Primary analysis data/Population BN/Final_cohort.rds"
+     ),
+     results_path = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "3_Output/Result All/Population BN"
+     )
+   ),
+   
+   C = list(
+     data_file = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "1_Data/Primary analysis data/Population CN/Final_cohort.rds"
+     ),
+     results_path = paste0(
+       "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+       "3_Output/Result All/Population CN"
+     )
+   )
+ )
+ 
+ path_covariates <- paste0(
+   "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+   "variable_groups2.rds"
+ )
+ 
+ var_groups <- readRDS(path_covariates)
+ 
+ baseline_covariates <- var_groups$baseline_covariates
+ medications <- var_groups$medications[
+   !var_groups$medications %in% "SGLT2"
+ ]
+ comorbidities <- var_groups$comorbidities
+ 
+ all_covariates <- c(
+   baseline_covariates,
+   medications,
+   comorbidities
+ )
+ 
+ # Reusable theme
+ my_theme <- ggplot2::theme(
+   plot.title = ggplot2::element_text(
+     size = 16,
+     face = "bold",
+     hjust = 0
+   ),
+   axis.title = ggplot2::element_text(size = 14),
+   axis.text = ggplot2::element_text(size = 12),
+   panel.grid.minor = ggplot2::element_blank(),
+   panel.grid.major = ggplot2::element_blank()
+ )
+ 
+ # Store objects
+ weightit_objects <- list()
+ ps_plots <- list()
+
+ for (pop_name in names(populations)) {
+   
+   cat("\n===== Processing Population", pop_name, "=====\n")
+   
+   data_file <- populations[[pop_name]]$data_file
+   results_path <- populations[[pop_name]]$results_path
+   
+   dir.create(
+     results_path,
+     recursive = TRUE,
+     showWarnings = FALSE
+   )
+   
+   cohort <- readRDS(data_file)
+   
+   cohort$trt_dummy <- ifelse(
+     cohort$Treatment == "GLP1",
+     1,
+     ifelse(cohort$Treatment == "DPP4", 0, NA)
+   )
+   
+   stopifnot(all(!is.na(cohort$trt_dummy)))
+   
+   iptw_model <- reformulate(
+     termlabels = all_covariates,
+     response = "trt_dummy"
+   )
+   
+   weights_out <- WeightIt::weightit(
+     formula = iptw_model,
+     data = cohort,
+     method = "glm"
+   )
+   
+   weights_out$treat <- if_else(
+     weights_out$treat == 0,
+     "DPP4",
+     "GLP1"
+   )
+   
+   p <- cobalt::bal.plot(
+     weights_out,
+     var.name = "prop.score",
+     which = "both",
+     type = "density",
+     mirror = FALSE,
+     grid = FALSE,
+     position = "bottom",
+     sample.names = c("Unweighted", "Weighted")
+   ) +
+     ggtitle(
+       paste0(
+
+         pop_name
+       )
+     ) +
+     xlab("Propensity Score") +
+     ylab("Density") +
+     my_theme
+   
+   print(p)
+   
+   ps_plots[[pop_name]] <- p
+   
+   ggsave(
+     filename = file.path(
+       results_path,
+       "propensity_score_balance_plot.png"
+     ),
+     plot = p,
+     width = 7,
+     height = 5,
+     units = "in",
+     dpi = 600,
+     bg = "white"
+   )
+ }
+
+
+ 
+ 
+ combined_ps_plot <-
+   (ps_plots$A | ps_plots$B) /
+   ps_plots$C +
+   plot_layout(guides = "collect") &
+   theme(
+     legend.position = "bottom"
+   )
+ 
+ combined_ps_plot
+ 
+ # Output folder
+ combined_output_path <- paste0(
+   "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+   "3_Output/Result All"
+ )
+ 
+ 
+ ggsave(
+   filename = file.path(
+     combined_output_path,
+     "propensity_score_balance_plot.png"
+   ),
+   plot = combined_ps_plot,
+   width = 7,
+   height = 15,
+   units = "in",
+   dpi = 600,
+   bg = "white"
+ )
+ 
  
