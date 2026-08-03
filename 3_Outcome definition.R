@@ -93,8 +93,6 @@ saveRDS(final_outcome_data, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/
 CPRD_outcome <- final_outcome_data %>% 
   select(id,date,Type)
 
-
-
 # From Linked data --------------------------------------------------------
 
 
@@ -102,37 +100,77 @@ Death_data <-  read_rds("Z:/RPLATT/NKASIOBI/Transportability-Methods/death_patie
 linked_death <- Death_data %>% 
   select(id = patid,
          linked_d = reg_date_of_death)
+
+#Check for duplicate records
+linked_death %>%
+  count(id) %>%
+  filter(n > 1) %>%
+  summarise(
+    patients_with_multiple_rows = n(),
+    excess_rows = sum(n - 1)
+  )
+
+
+# Retain the earliest ONS death date per patient
+linked_death <- linked_death %>%
+  filter(!is.na(id), !is.na(linked_d)) %>%
+  group_by(id) %>%
+  summarise(
+    linked_d = min(linked_d),
+    .groups = "drop"
+  )
+
+#Get CPRD recorded death information
 CPRD_death <- Updated_study_cohort %>% 
   select(id,emis_dod,cprd_dod)
 
 #Left join linked_death data to the CPRD death data
-CPRD_death <- CPRD_death %>% 
+processed_death_data <- CPRD_death %>% 
   left_join(linked_death, by = "id")
 
 # Convert linked_d to Date format
-CPRD_death <- CPRD_death %>%
+processed_death_data <- processed_death_data %>%
   mutate(linked_d = as.Date(linked_d))
 
 #coalesce the 3 date of death sources prioritizing the linked date of death from ONS
 
 
-CPRD_death <- CPRD_death %>%
+processed_death_data <- processed_death_data %>%
   mutate(date = coalesce(linked_d, cprd_dod, emis_dod))
 
 #Add Type to the data
-CPRD_death$Type <- "Death"
+processed_death_data$Type <- "Death"
 
 #Exclude NA date
 
-CPRD_death <- CPRD_death %>% 
+processed_death_data <- processed_death_data %>% 
   filter(!is.na(date))
 
 #select desired columns
-Death_data <- CPRD_death %>% 
+processed_death_data <- processed_death_data %>% 
   select(id, date, Type)
 
 
-#Read in outcome date from epidode and hospitalization files
+#check duplicated
+
+processed_death_data %>%
+  count(id, date, Type) %>%
+  filter(n > 1) %>%
+  summarise(
+    duplicated_combinations = n(),
+    excess_duplicate_rows = sum(n - 1)
+  )
+
+#Save
+saveRDS(
+  processed_death_data,
+  file = paste0(
+    "Z:/RPLATT/NKASIOBI/Transportability-Methods/",
+    "processed_death_outcome_data.rds"
+  )
+)
+
+#Read in outcome date from epiosde and hospitalization files
 linked_outcome_data <- read_rds("Z:/RPLATT/NKASIOBI/Transportability-Methods/linked_outcome_data.rsd")
 
 #filter out coronary revascularization
@@ -165,7 +203,7 @@ Procedure <- hes_procedures_epi_25_005053 %>%
   )
 
 # Readin procedure codes for coronary revascularization
-opcs_data <- read_excel("C:/Users/nkasiobi.nwobi/Desktop/Data/OPCS-4 codes for procedure.xlsx")
+opcs_data <- read_excel("C:/Users/nkasiobi.nwobi/OneDrive - Lady Davis Institute/Desktop/Data/OPCS-4 codes for procedure.xlsx")
 
 
 # - Remove leading/trailing spaces from the OPCS codes in the OPCS_data
@@ -193,8 +231,8 @@ Revascularization_data <- final_linked_data %>%
          enddate,
          Type)
 
-# Convert character to Date in-place using data.table
-# Convert linked_d to Date format
+
+# Convert date to Date format
 Revascularization_data <- Revascularization_data %>%
   mutate(date2 = as.Date(date))
 
@@ -212,53 +250,52 @@ Revascularization_data <- Revascularization_data %>%
 
 #Row bind all outcome data sources into one data
 
-merged_outcome_data <- bind_rows(CPRD_outcome, HES_outcome, Revascularization_data, Death_data)
+merged_outcome_data <- bind_rows(CPRD_outcome, HES_outcome, Revascularization_data, processed_death_data)
 
 #Exclude NA date
 merged_outcome_data <- merged_outcome_data %>% filter(!is.na(date))
-merged_outcome_data <-CPRD_outcome
 
 
 #add lookback date and index date from study cohort data
 merged_outcome_data <- merged_outcome_data %>%
   left_join(
-    study_cohort_joined %>% select(id,lookback_date, index_date),
+    Updated_study_cohort %>% select(id,lookback_date, index_date),
     by = "id"
   )
 
 #save this data
 saveRDS(merged_outcome_data, file = "Z:/RPLATT/NKASIOBI/Transportability-Methods/merged_outcome_data308.rds")
 
-#exclude events greater than one year before cohort entry
+
 
 merged_outcome_data2 <- merged_outcome_data %>%
   filter(date >= lookback_date)
 
-#Extract events within the basline lookback period
+#Extract events within the baseline lookback period
 Baseline_outcome <- merged_outcome_data2%>%
   filter(date <= index_date)
 
-#Extract UniqueId
+#Extract Unique Id
 
 Baseline_MACE_ids <- Baseline_outcome %>%
-  distinct(id) %>%                      # Step 1: Get unique IDs
-  mutate(Baseline_MACE = 1)            # Step 2: Add flag column
+  distinct(id) %>%                      # Get unique IDs
+  mutate(Baseline_MACE = 1)            # Add flag column
 
 
 # Left join Baseline_MACE column to updated study cohort
-Updated_study_cohort <- study_cohort_joined %>%
+Updated_study_cohort <- Updated_study_cohort %>%
   left_join(Baseline_MACE_ids, by = "id") %>%
   mutate(Baseline_MACE = ifelse(is.na(Baseline_MACE), 0, Baseline_MACE))
-
+names(updated_study_cohort)
 
 #Incident outcome after cohort entry
 
-merged_outcome_data3 <- merged_outcome_data %>%
+merged_outcome_data3 <- merged_outcome_data2b %>%
   filter(date > index_date) 
 
 #select first event per id
 min_outcome_by_id <- merged_outcome_data3 %>%
-  filter(!is.na(date)) %>%                # optional: remove NA dates
+  filter(!is.na(date)) %>%                # remove NA dates
   group_by(id) %>%
   slice_min(order_by = date, with_ties = FALSE) %>%  # keep only 1 row per id
   ungroup()
@@ -315,10 +352,10 @@ names(Final_cohort2)
 
 #Update the outcome
 
-# Step 1: keep only MACE_Death and id from Final_cohort2
+# keep only MACE_Death and id from Final_cohort2
 fc2_mace <- Final_cohort2[, c("id", "MACE_Death")]
 
-# Step 2: merge so that rows align by id
+# merge so that rows align by id
 merged <- merge(
   Final_cohort[, c("id", "MACE_Death")],
   fc2_mace,
@@ -335,7 +372,7 @@ merged$MACE_Death_updated <- ifelse(
 )
 
 Final_cohort3 <-Final_cohort
-# Step 4: write back into Final_cohort
+# write back into Final_cohort
 Final_cohort$MACE_Death <- merged$MACE_Death_updated
 
 sum(merged$MACE_Death_updated != merged$MACE_Death_final)
